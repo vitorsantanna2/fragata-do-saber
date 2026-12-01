@@ -14,14 +14,9 @@ import {
   type MindMap,
 } from './lib/mindMaps'
 import {
-  getLocalDatabase,
-  getLocalMetadata,
-  hasCachedMindMaps,
-  hasCachedQuestions,
   isNativeApp,
   registerOffensiveSimulation,
   saveOffensiveState,
-  setLocalMetadata,
   type SavedSimulation,
   type StudyQuestionSnapshot,
   type CompletedSimulation,
@@ -57,7 +52,6 @@ const PerformanceDashboard = lazy(() => import('./components/PerformanceDashboar
 
 const SIMULATION_SIZE = 50
 const QUICK_SIMULATION_SIZE = 10
-const OFFLINE_ACCESS_GRACE_MS = 30 * 24 * 60 * 60 * 1000
 
 const publicAsset = (path: string) => `${import.meta.env.BASE_URL}${path}`
 
@@ -103,7 +97,7 @@ function App() {
   const [accountUser, setAccountUser] = useState<{ id: string; email: string | null; is_anonymous: boolean; created_at: string } | null>(null)
   const accountSessionRef = useRef({ id: null as string | null, revision: 0 })
   const [logoutError, setLogoutError] = useState('')
-  const trackProgressState = useTrackProgress(accountUser?.id ?? null, Boolean(accountUser && !accountUser.is_anonymous), isOnline)
+  const trackProgressState = useTrackProgress(accountUser?.id ?? null, Boolean(accountUser && !accountUser.is_anonymous && accessState === 'granted'), isOnline)
 
   const {
     questions,
@@ -125,7 +119,7 @@ function App() {
     questionSearch,
   } = useQuestions({
     trackStep: trackPractice?.step,
-    selectedExamId,
+    selectedExamId: accessState === 'granted' && accountUser && !accountUser.is_anonymous ? selectedExamId : null,
     selectedStudyMode: selectedStudyMode === 'mind-maps' ? null : selectedStudyMode,
     examChoices,
   })
@@ -169,7 +163,7 @@ function App() {
   } = useProgress({
     questions,
     accountUser,
-    isOnline,
+    isOnline: isOnline && accessState === 'granted',
   })
   const { simulationIds, setSimulationIds, simulationAnswers, setSimulationAnswers, recordAnswer: recordSessionAnswer } = useSimulationSession(setSavedSimulation)
   const focusedStudy = useMemo(() => scopeStudyData(focusedExam, { answers, questionSnapshots, progressUpdatedAt, completedSimulations, reviewSchedules }), [focusedExam, answers, questionSnapshots, progressUpdatedAt, completedSimulations, reviewSchedules])
@@ -180,6 +174,7 @@ function App() {
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
       const user = session?.user
       if (accountSessionRef.current.id !== (user?.id ?? null)) {
+        setAccessState('locked')
         accountSessionRef.current = { id: user?.id ?? null, revision: accountSessionRef.current.revision + 1 }
         setSimulationIds(null)
         setSimulationAnswers({})
@@ -203,6 +198,7 @@ function App() {
 
   async function handleLogout() {
     if (!supabase) return
+    setAccessState('locked')
     setLogoutError('')
     const { error } = await supabase.auth.signOut()
     if (error) setLogoutError(`Não foi possível sair: ${error.message}`)
@@ -216,118 +212,33 @@ function App() {
     return () => { window.removeEventListener('online', online); window.removeEventListener('offline', offline) }
   }, [])
 
-  async function canContinueOffline() {
-    if (!isNativeApp()) return false
-    try {
-      const lastValidatedAt = await getLocalMetadata('access_last_validated_at')
-      if (!lastValidatedAt || (!(await hasCachedQuestions()) && !(await hasCachedMindMaps()))) return false
-      const elapsed = Date.now() - Date.parse(lastValidatedAt)
-      return elapsed >= 0 && elapsed <= OFFLINE_ACCESS_GRACE_MS
-    } catch {
-      return false
-    }
-  }
-
   async function checkAccess() {
-    try {
-      await getLocalDatabase()
-    } catch (error) {
-      console.warn('Não foi possível iniciar o banco local.', error)
-    }
-
-    if (!navigator.onLine) {
-      if (await canContinueOffline()) {
-        setAccessState('granted')
-      } else {
-        setAccessError('Conecte-se à internet para validar o acesso e baixar as questões antes de estudar offline.')
-        setAccessState('locked')
-      }
-      return
-    }
-
-    if (!supabase) {
-      if (await canContinueOffline()) {
-        setAccessState('granted')
-        return
-      }
-      setAccessError('Configure as variáveis do Supabase no arquivo .env.local.')
-      setAccessState('locked')
-      return
-    }
-
-    const { data: sessionData, error: sessionError } = await supabase.auth.getSession()
-    if (sessionError) {
-      if (await canContinueOffline()) {
-        setAccessState('granted')
-        return
-      }
-      setAccessError('Não foi possível verificar sua sessão. Tente recarregar a página.')
-      setAccessState('locked')
-      return
-    }
-
-    if (!sessionData.session) {
-      if (await canContinueOffline()) {
-        setAccessState('granted')
-        return
-      }
-      setAccessState('locked')
-      return
-    }
-
+    if (!supabase) { setAccessState('locked'); return }
+    const { data: sessionData } = await supabase.auth.getSession()
+    const user = sessionData.session?.user
+    if (!user || user.is_anonymous) { setAccessState('locked'); return }
     const { data, error } = await supabase.rpc('has_active_access')
-    if (error) {
-      if (await canContinueOffline()) {
-        setAccessState('granted')
-        return
-      }
-      setAccessError('Não foi possível validar o acesso. Confira se o script de acesso foi executado no Supabase e se o login anônimo está habilitado.')
+    const current = await supabase.auth.getSession()
+    if (current.data.session?.user.id !== user.id) return
+    if (error || !data) {
       setAccessState('locked')
+      setAccessError(error ? 'Conecte-se à internet para validar o acesso da sua conta.' : 'Esta conta não possui acesso ativo. Fale com o administrador.')
       return
     }
-
-    if (data) {
-      void setLocalMetadata('access_last_validated_at', new Date().toISOString())
-      setAccessState('granted')
-    } else {
-      setAccessState('locked')
-    }
+    setAccessState('granted')
+    setAccessError('')
   }
 
   useEffect(() => {
+    let active = true
+    if (!accountUser?.id || accountUser?.is_anonymous) { setAccessState('locked'); return }
+    const validate = () => { if (active && navigator.onLine) void checkAccess() }
     void checkAccess()
-  }, [])
-
-  async function handleAccessSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    setAccessError('')
-    if (!supabase) {
-      setAccessError('Configure as variáveis do Supabase no arquivo .env.local.')
-      return
-    }
-    setCheckingCode(true)
-    try {
-      const { data: sessionData, error: sessionError } = await supabase.auth.getSession()
-      if (sessionError) throw sessionError
-      if (!sessionData.session) {
-        const { error } = await supabase.auth.signInAnonymously()
-        if (error) throw error
-      }
-      const { data, error } = await supabase.rpc('redeem_access_code', { p_code: accessCode.trim() })
-      if (error) throw error
-      if (!data) {
-        setAccessError('Código inválido ou expirado. Confira o código recebido e tente novamente.')
-        return
-      }
-      void setLocalMetadata('access_last_validated_at', new Date().toISOString())
-      setAccessCode('')
-      setAccessState('granted')
-    } catch {
-      setAccessError('Não foi possível validar o código. Confira se o login anônimo está habilitado e tente novamente.')
-    } finally {
-      setCheckingCode(false)
-    }
-  }
+    const timer = window.setInterval(validate, 300_000)
+    window.addEventListener('focus', validate)
+    window.addEventListener('online', validate)
+    return () => { active = false; window.clearInterval(timer); window.removeEventListener('focus', validate); window.removeEventListener('online', validate) }
+  }, [accountUser?.id, accountUser?.is_anonymous])
 
   async function handleAccountLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -340,11 +251,10 @@ function App() {
       const { data, error } = await supabase.rpc('has_active_access')
       if (error) throw error
       if (data) {
-        void setLocalMetadata('access_last_validated_at', new Date().toISOString())
         setAccessState('granted')
         setAccessError('')
       } else {
-        setAccessError('Conta conectada. Para liberar os estudos, informe um código de acesso válido acima.')
+        setAccessError('Esta conta não possui acesso ativo. Fale com o administrador.')
       }
       setAccountLoginPassword('')
     } catch (error) {
@@ -368,23 +278,24 @@ function App() {
     }
     setCreatingAccount(true)
     try {
-      const { error: signUpError } = await supabase.auth.signUp({
+      if (!accessCode.trim()) throw new Error('Informe o código de acesso.')
+      const { data: signUpData, error: signUpError } = await supabase.auth.signUp({
         email: accountCreateEmail.trim(),
         password: accountCreatePassword,
+        options: { data: { registration_access_code: accessCode.trim() } },
       })
       if (signUpError) throw signUpError
-      const { error: signInError } = await supabase.auth.signInWithPassword({
-        email: accountCreateEmail.trim(),
-        password: accountCreatePassword,
-      })
-      if (signInError) throw signInError
-      const { data, error } = await supabase.rpc('redeem_access_code', { p_code: accessCode.trim() })
-      if (error) throw error
-      if (!data) {
-        setAccessError('Conta criada, mas o código de acesso é inválido ou expirado. Informe um código válido.')
+      setAccessCode('')
+      if (!signUpData.session) {
+        setAccessError('Cadastro recebido. Confirme seu e-mail e entre com e-mail e senha.')
+        setShowAccountCreate(false)
+        setShowAccountLogin(true)
+        setAccountCreatePassword('')
+        setAccountCreateConfirmPassword('')
         return
       }
-      void setLocalMetadata('access_last_validated_at', new Date().toISOString())
+      const { data, error } = await supabase.rpc('has_active_access')
+      if (error || !data) throw new Error('Não foi possível validar o acesso. Confira o código ou fale com o administrador.')
       setAccessState('granted')
       setAccessError('')
       setAccountCreateEmail('')
@@ -857,7 +768,7 @@ function App() {
     )
   }
 
-  if (accessState === 'locked') {
+  if (accessState === 'locked' || !accountUser || accountUser.is_anonymous) {
     return (
       <AccessGate
         accessCode={accessCode}
@@ -865,7 +776,6 @@ function App() {
         accessError={accessError}
         checkingCode={checkingCode}
         supabaseConfigured={Boolean(supabase)}
-        onAccessSubmit={handleAccessSubmit}
         showAccountCreate={showAccountCreate}
         setShowAccountCreate={setShowAccountCreate}
         showAccountLogin={showAccountLogin}

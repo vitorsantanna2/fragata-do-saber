@@ -1,5 +1,5 @@
 with generated as materialized (
-  select upper(encode(extensions.gen_random_bytes(12), 'hex')) as code
+  select upper(encode(extensions.gen_random_bytes(4), 'hex')) as code
 ),
 saved as (
   insert into public.access_codes (code_hash, label, expires_at)

@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { adminSupabase } from '../lib/adminSupabase'
 import AdminMindMapsPanel from './AdminMindMapsPanel'
+import AdminAccessPanel from './AdminAccessPanel'
 
 import { PAGE_SIZE, emptyDraft, questionColumns, toDraft, type QuestionDraft, type QuestionRecord, type QuestionType } from './adminQuestionModel'
 
 export default function AdminQuestionsPanel({ onClose }: { onClose: () => void }) {
   const [screen, setScreen] = useState<'checking' | 'login' | 'denied' | 'admin'>('checking')
-  const [contentTab, setContentTab] = useState<'questions' | 'mind-maps'>('questions')
+  const [contentTab, setContentTab] = useState<'questions' | 'mind-maps' | 'access'>('questions')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [errorMessage, setErrorMessage] = useState('')
@@ -292,7 +293,7 @@ export default function AdminQuestionsPanel({ onClose }: { onClose: () => void }
             <h1 className="font-display text-xl font-extrabold">Gerenciamento de questões</h1>
           </div>
           <div className="flex flex-wrap gap-2">
-            {screen === 'admin' && <><button className={`rounded-lg border px-4 py-2 text-sm font-bold ${contentTab === 'questions' ? 'border-sea bg-sea text-white' : 'border-line hover:border-sea hover:text-sea'}`} type="button" onClick={() => setContentTab('questions')}>Questões</button><button className={`rounded-lg border px-4 py-2 text-sm font-bold ${contentTab === 'mind-maps' ? 'border-sea bg-sea text-white' : 'border-line hover:border-sea hover:text-sea'}`} type="button" onClick={() => setContentTab('mind-maps')}>Mapas mentais</button></>}
+            {screen === 'admin' && <><button className={`rounded-lg border px-4 py-2 text-sm font-bold ${contentTab === 'questions' ? 'border-sea bg-sea text-white' : 'border-line hover:border-sea hover:text-sea'}`} type="button" onClick={() => setContentTab('questions')}>Questões</button><button className={`rounded-lg border px-4 py-2 text-sm font-bold ${contentTab === 'mind-maps' ? 'border-sea bg-sea text-white' : 'border-line hover:border-sea hover:text-sea'}`} type="button" onClick={() => setContentTab('mind-maps')}>Mapas mentais</button><button className="rounded-lg border px-4 py-2 text-sm font-bold" type="button" onClick={() => setContentTab('access')}>Acessos</button></>}
             {screen === 'admin' && <button className="rounded-lg border border-line px-4 py-2 text-sm font-bold hover:border-sea hover:text-sea" type="button" onClick={() => void handleSignOut()}>Sair do painel</button>}
             <button className="rounded-lg border border-line px-4 py-2 text-sm font-bold hover:border-sea hover:text-sea" type="button" onClick={onClose}>Voltar ao app</button>
           </div>
@@ -322,7 +323,7 @@ export default function AdminQuestionsPanel({ onClose }: { onClose: () => void }
           <p className="mt-3 text-sm leading-6 text-red-700" role="alert">{errorMessage}</p>
           <button className="mt-5 rounded-lg border border-line px-4 py-2 text-sm font-bold hover:border-sea hover:text-sea" type="button" onClick={() => void handleSignOut()}>Usar outra conta</button>
         </section>
-      ) : contentTab === 'mind-maps' ? (
+      ) : contentTab === 'access' ? (<AdminAccessPanel />) : contentTab === 'mind-maps' ? (
         <AdminMindMapsPanel />
       ) : (
         <div className="mx-auto grid max-w-7xl gap-6 px-5 py-6 sm:px-8 lg:grid-cols-[minmax(260px,0.8fr)_minmax(0,1.6fr)]">
