@@ -71,3 +71,22 @@ it('allows only admins to list and revoke; RLS blocks a revoked session and lega
   await db.exec(`set test.uid='${legacy}';`)
   expect((await db.query('select has_active_access() as active')).rows[0]).toEqual({ active: true })
 })
+
+it('grants lifetime access without a code, restores revoked access and rejects unauthorized grants', async () => {
+  await db.exec(readFileSync('supabase/supabase_admin_grant_access.sql', 'utf8'))
+  await db.exec(`set role authenticated; set test.uid='${student}';`)
+  await expect(db.query('select admin_grant_access($1)', [student])).rejects.toThrow()
+  await db.exec(`set test.uid='${admin}';`)
+  await expect(db.query('select admin_grant_access($1)', ['00000000-0000-4000-8000-000000000099'])).rejects.toThrow()
+  await db.query('select admin_grant_access($1)', [student])
+  // The existing administrator has an account but no access grant or registration code.
+  await db.query('select admin_grant_access($1)', [admin])
+  await db.exec(`set test.uid='${student}';`)
+  expect((await db.query('select has_active_access() as active')).rows[0]).toEqual({ active: true })
+  expect((await db.query('select * from questions')).rows).toHaveLength(1)
+  await db.exec(`set test.uid='${admin}';`)
+  expect((await db.query('select has_active_access() as active')).rows[0]).toEqual({ active: true })
+  await db.exec('reset role;')
+  expect((await db.query('select access_code_id,expires_at,granted_by from access_grants where user_id=$1', [admin])).rows[0])
+    .toEqual({ access_code_id: null, expires_at: null, granted_by: admin })
+})
