@@ -1,3 +1,4 @@
+import { AnswerOption } from './AnswerOption'
 import { useEffect, useMemo, useRef } from 'react'
 import { getSimulationResult } from '../lib/simulationResults'
 import { ReviewConfidencePicker } from './ReviewConfidencePicker'
@@ -148,17 +149,11 @@ export function Simulation({
                     : 'border-line bg-white text-ink'
 
                 return (
-                  <button
-                    className={`flex min-h-12 items-start gap-3 rounded-lg border px-3 py-2.5 text-left text-sm transition ${optionStyle} ${hasAnswered ? 'cursor-default' : 'hover:border-sea/50 hover:bg-paper'}`}
-                    key={String(optionIndex) + option}
-                    type="button"
-                    disabled={hasAnswered || isPending}
-                    aria-pressed={isSelected}
-                    onClick={() => void recordSimulationAnswer(question.id, optionIndex)}
-                  >
-                    <span className="grid size-5 shrink-0 place-items-center rounded-full border border-current text-[10px] font-extrabold">{String.fromCharCode(65 + optionIndex)}</span>
+                  <AnswerOption key={question.id + ':' + optionIndex + ':' + option}
+              index={optionIndex} selected={isSelected} answered={hasAnswered} pending={isPending}
+              optionStyle={optionStyle} onAnswer={() => void recordSimulationAnswer(question.id, optionIndex)}>
                     <span className="whitespace-pre-wrap leading-5">{option}</span>
-                  </button>
+            </AnswerOption>
                 )
               })}
             </div>

@@ -1,3 +1,5 @@
+import { usePasswordRecovery } from './hooks/usePasswordRecovery'
+import { PasswordRecoveryScreen } from './components/PasswordRecovery'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AccountSyncPanel } from './components/AccountSyncPanel'
 import { AccessGate } from './components/AccessGate'
@@ -57,6 +59,7 @@ const publicAsset = (path: string) => `${import.meta.env.BASE_URL}${path}`
 
 function App() {
   const { adminMode, closeAdmin } = useAdminRoute()
+  const passwordRecovery = usePasswordRecovery()
   const [accessState, setAccessState] = useState<'checking' | 'locked' | 'granted'>('checking')
   const [splashElapsed, setSplashElapsed] = useState(false)
   const [accessCode, setAccessCode] = useState('')
@@ -746,6 +749,8 @@ function App() {
     setSimulationRevealed(nextRevealed)
     setSavedSimulation((current) => current ? { ...current, revealed: nextRevealed, lastQuestionId: questionId, updatedAt } : current)
   }
+
+  if (passwordRecovery.open) return <PasswordRecoveryScreen ready={passwordRecovery.ready} checking={passwordRecovery.checking} onClose={passwordRecovery.close} />
 
   if (adminMode) {
     return (

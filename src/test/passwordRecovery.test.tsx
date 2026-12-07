@@ -1,0 +1,78 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { cleanup, render, renderHook, screen, waitFor, act } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+const mock = vi.hoisted(() => ({ reset: vi.fn(), update: vi.fn(), signOut: vi.fn(), session: vi.fn(), subscribe: vi.fn(), native: vi.fn() }))
+vi.mock('../lib/supabase', () => ({ supabase: { auth: { resetPasswordForEmail: mock.reset, updateUser: mock.update, signOut: mock.signOut, getSession: mock.session, onAuthStateChange: mock.subscribe } } }))
+vi.mock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: mock.native } }))
+import { PasswordResetRequest, PasswordRecoveryScreen } from '../components/PasswordRecovery'
+import { passwordRecoveryRedirect } from '../lib/passwordRecovery'
+import { usePasswordRecovery } from '../hooks/usePasswordRecovery'
+beforeEach(() => {
+  vi.clearAllMocks()
+  window.history.replaceState(null, '', '/')
+  mock.native.mockReturnValue(false)
+  mock.reset.mockResolvedValue({ error: null })
+  mock.update.mockResolvedValue({ error: null })
+  mock.signOut.mockResolvedValue({ error: null })
+  mock.session.mockResolvedValue({ data: { session: null } })
+  mock.subscribe.mockReturnValue({ data: { subscription: { unsubscribe: vi.fn() } } })
+})
+afterEach(cleanup)
+it('sends recovery email with the correct redirect and a neutral response', async () => {
+  render(<PasswordResetRequest initialEmail="student@test.com" onBack={vi.fn()} />)
+  await userEvent.click(screen.getByRole('button', { name: 'Enviar link de redefinição' }))
+  expect(mock.reset).toHaveBeenCalledWith('student@test.com', { redirectTo: window.location.origin + '/?reset=password' })
+  await screen.findByText(/Se houver uma conta/)
+  mock.native.mockReturnValue(true)
+  expect(passwordRecoveryRedirect()).toBe('https://fragatadosaber.online/?reset=password')
+})
+it('keeps the email form available after an email delivery error', async () => {
+  mock.reset.mockResolvedValue({ error: new Error('rate limit') })
+  render(<PasswordResetRequest initialEmail="student@test.com" onBack={vi.fn()} />)
+  await userEvent.click(screen.getByRole('button', { name: 'Enviar link de redefinição' }))
+  await screen.findByRole('alert')
+  expect(screen.getByRole('button', { name: 'Enviar link de redefinição' })).not.toBeNull()
+})
+it('rejects mismatched passwords and saves matching passwords using the recovery session', async () => {
+  render(<PasswordRecoveryScreen ready checking={false} onClose={vi.fn()} />)
+  await userEvent.type(screen.getByLabelText('Nova senha'), 'newpassword123')
+  await userEvent.type(screen.getByLabelText('Confirme a nova senha'), 'different123')
+  await userEvent.click(screen.getByRole('button', { name: 'Salvar nova senha' }))
+  expect(mock.update).not.toHaveBeenCalled()
+  await screen.findByText(/não coincidem/)
+  await userEvent.clear(screen.getByLabelText('Confirme a nova senha'))
+  await userEvent.type(screen.getByLabelText('Confirme a nova senha'), 'newpassword123')
+  await userEvent.click(screen.getByRole('button', { name: 'Salvar nova senha' }))
+  await screen.findByText(/Senha alterada/)
+  expect(mock.update).toHaveBeenCalledWith({ password: 'newpassword123' })
+  expect(mock.signOut).toHaveBeenCalledWith({ scope: 'local' })
+})
+it('does not offer password saving for an unverified or expired link', () => {
+  render(<PasswordRecoveryScreen ready={false} checking={false} onClose={vi.fn()} />)
+  expect(screen.queryByLabelText('Nova senha')).toBeNull()
+  expect(screen.getByRole('alert').textContent).toContain('expirou')
+})
+it('keeps the recovery form when updating the password fails', async () => {
+  mock.update.mockResolvedValue({ error: new Error('expired') })
+  render(<PasswordRecoveryScreen ready checking={false} onClose={vi.fn()} />)
+  await userEvent.type(screen.getByLabelText('Nova senha'), 'newpassword123')
+  await userEvent.type(screen.getByLabelText('Confirme a nova senha'), 'newpassword123')
+  await userEvent.click(screen.getByRole('button', { name: 'Salvar nova senha' }))
+  await screen.findByRole('alert')
+  expect(screen.queryByText(/Senha alterada/)).toBeNull()
+  expect(mock.signOut).not.toHaveBeenCalled()
+})
+it('requires PASSWORD_RECOVERY rather than treating an ordinary session as recovery', async () => {
+  window.history.replaceState(null, '', '/?reset=password')
+  const { result } = renderHook(() => usePasswordRecovery())
+  await waitFor(() => expect(result.current.checking).toBe(false))
+  expect(result.current.open).toBe(true)
+  expect(result.current.ready).toBe(false)
+  const callback = mock.subscribe.mock.calls[0][0]
+  act(() => callback('SIGNED_IN', { user: { is_anonymous: false } }))
+  expect(result.current.ready).toBe(false)
+  act(() => callback('PASSWORD_RECOVERY', { user: { is_anonymous: false } }))
+  expect(result.current.ready).toBe(true)
+  act(() => callback('SIGNED_OUT', null))
+  expect(result.current.ready).toBe(false)
+})

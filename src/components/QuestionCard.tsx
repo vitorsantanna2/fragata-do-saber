@@ -1,3 +1,4 @@
+import { AnswerOption } from './AnswerOption'
 import katex from 'katex'
 import 'katex/dist/katex.min.css'
 import { Fragment } from 'react'
@@ -162,17 +163,11 @@ export function QuestionCard({
               : 'border-line bg-white text-ink'
 
           return (
-            <button
-              className={`flex min-h-12 items-start gap-3 rounded-lg border px-3 py-2.5 text-left text-sm transition ${optionStyle} ${hasAnswered ? 'cursor-default' : 'hover:border-sea/50 hover:bg-paper'}`}
-              key={String(optionIndex) + option}
-              type="button"
-              disabled={hasAnswered || isAnswerPending}
-              aria-pressed={isSelected}
-              onClick={() => void submitAnswer(question.id, optionIndex)}
-            >
-              <span className="grid size-5 shrink-0 place-items-center rounded-full border border-current text-[10px] font-extrabold">{String.fromCharCode(65 + optionIndex)}</span>
+            <AnswerOption key={question.id + ':' + optionIndex + ':' + option}
+              index={optionIndex} selected={isSelected} answered={hasAnswered} pending={isAnswerPending}
+              optionStyle={optionStyle} onAnswer={() => void submitAnswer(question.id, optionIndex)}>
               <RichText className="whitespace-pre-wrap leading-5" text={option} />
-            </button>
+            </AnswerOption>
           )
         })}
       </div>
